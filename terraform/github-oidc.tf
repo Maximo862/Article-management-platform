@@ -2,7 +2,8 @@ resource "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
 
   client_id_list = [
-    "sts.amazonaws.com", "sts:AssumeRoleWithWebIdentity"]
+    "sts.amazonaws.com"
+  ]
 }
 
 data "aws_iam_policy_document" "github_assume_role" {
@@ -27,7 +28,7 @@ data "aws_iam_policy_document" "github_assume_role" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:Maximo862/Article-management-platform:ref:refs/heads/master"
+        "repo:Maximo862@197526754/Article-management-platform@1333115752:ref:refs/heads/master"
       ]
     }
   }
