@@ -29,3 +29,7 @@ variable "client_origin" {
 variable "desired_count" {
   type = number
 }
+
+variable "alert_email" {
+  type = string
+}

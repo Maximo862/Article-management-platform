@@ -1,5 +1,6 @@
 resource "aws_ecr_repository" "backend" {
-  name = "article-management-backend"
+  name         = "article-management-backend"
+  force_delete = true
 
   image_scanning_configuration {
     scan_on_push = true
