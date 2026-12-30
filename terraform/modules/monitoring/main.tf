@@ -24,6 +24,7 @@ resource "aws_cloudwatch_metric_alarm" "ecs_memory" {
   alarm_name          = "article-management-high-memory"
   comparison_operator = "GreaterThanThreshold"
   alarm_actions       = [aws_sns_topic.alerts.arn]
+  statistic = "Average"
 
   namespace   = "AWS/ECS"
   metric_name = "MemoryUtilization"

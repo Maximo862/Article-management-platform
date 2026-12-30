@@ -1,13 +1,12 @@
-# Bindin.GG - prueba técnica fullstack
+# Article Management
 
-aplicación full stack de gestión de artículos desarrollada en 7 días como parte de un desafío técnico
-el proyecto fue desplegado inicialmente en Vercel, Railway y MongoDB Atlas. Posteriormente, migré el backend a un VPS Linux utilizando Docker, manteniendo el frontend en Vercel y la base de datos en MongoDB Atlas
+Aplicación full stack de gestión de artículos desarrollada originalmente en siete días como parte de una prueba técnica (Bindin.GG). Incluye autenticación, gestión privada de artículos y una página pública de autores y publicaciones.
 
-Aplicación web para gestionar artículos. Incluye autenticación con email y contraseña, operaciones privadas sobre artículos propios y una página pública con autores registrados y búsqueda de artículos
+El backend se desplegó inicialmente en Railway y despues se migró a un VPS Linux con Docker. Como extensión del proyecto, implementé y probé una arquitectura en AWS con Terraform, un pipeline de CI/CD y monitorización con CloudWatch
 
 ## Demo
 
-(https://articles.maximokugler.com.ar/)
+[Ver aplicación](https://articles.maximokugler.com.ar/)
 
 ## Funcionalidades
 
@@ -46,7 +45,8 @@ Aplicación web para gestionar artículos. Incluye autenticación con email y co
 - Docker para contenerizar el backend
 - Docker Hub como registro de imágenes
 - VPS Linux para alojar el backend
-- GitHub Actions para integración continua
+- GitHub Actions para CI/CD
+- Terraform y AWS (VPC, ECS Fargate, ECR, ALB, ACM, IAM, Secrets Manager, S3, CloudWatch y SNS)
 - Vercel para el frontend
 - MongoDB Atlas como base de datos administrada
 - Railway como plataforma utilizada en el despliegue inicial
@@ -71,6 +71,8 @@ El repositorio es un monorepo administrado con npm workspaces:
 |       |-- middlewares/    # Sesión y requisito de autenticación
 |       `-- routes/         # Endpoints de salud, artículos y página pública
 |-- shared/                 # Esquemas Zod y tipos compartidos
+|-- terraform/              # Infraestructura AWS como código
+|-- .github/workflows/      # Integración y despliegue continuos
 |-- .env.example
 `-- package.json
 ```
@@ -132,7 +134,7 @@ Para realizar la migración:
 
 El frontend continúa alojado en Vercel y se comunica con el backend desplegado en el VPS.
 
-### Despliegue manual
+### Despliegue en el VPS
 
 El despliegue del backend se realiza manualmente utilizando Docker
 cuando se necesita publicar una nueva versión:
@@ -143,7 +145,104 @@ cuando se necesita publicar una nueva versión:
 4. Se recrea el contenedor con la configuración correspondiente
 5. Se verifica el funcionamiento de la API
 
-esto me permitió trabajar con contenedores, registros de imágenes, administración de servidores Linux y migración de aplicaciones entre proveedores
+Esto me permitió trabajar con contenedores, registros de imágenes, administración de servidores Linux y migración de aplicaciones entre proveedores.
+
+## Infraestructura AWS
+
+Implementé una alternativa de despliegue del backend en AWS (región `us-east-2`) con una arquitectura distribuida en dos Availability Zones. Este entorno es experimental y reproducible: no necesita mantenerse activo para que funcione la demo pública.
+
+### Diagrama de arquitectura
+
+![Arquitectura AWS, CI/CD y monitorización](docs/ArticlesArchitecture.svg)
+
+### Networking y ejecución del backend
+
+- VPC con dos subredes públicas y dos privadas, distribuidas en dos Availability Zones.
+- Application Load Balancer público con listener HTTPS y certificado de ACM validado por DNS.
+- Target Group de tipo IP para las tareas de ECS, con health checks del backend.
+- ECS Fargate en subredes privadas, sin IP pública, con dos tareas deseadas y 0,25 vCPU / 512 MiB de memoria por tarea.
+- Un NAT Gateway con Elastic IP por zona para salida a Internet, incluyendo acceso a MongoDB Atlas y servicios de AWS.
+- Security Groups que restringen el ingreso al backend al tráfico procedente del ALB por TCP 3000.
+- ECR como registro de imágenes Docker del backend.
+
+La separación entre subredes públicas y privadas evita exponer directamente los contenedores a Internet. La distribución Multi-AZ reduce la dependencia de una sola zona de disponibilidad; no implica por sí sola que todas las dependencias externas sean altamente disponibles.
+
+### Infrastructure as Code
+
+La configuración está en [terraform/](terraform/) y se divide en módulos:
+
+- `network`: VPC, subredes, rutas, Internet Gateway y NAT Gateways.
+- `alb`: balanceador, listeners, target group y su seguridad.
+- `ecs`: repositorio ECR, clúster, servicio, task definition, roles de ejecución y seguridad.
+- `monitoring`: alarmas, dashboard y notificaciones SNS.
+
+El módulo raíz conecta los módulos mediante variables y outputs y configura ACM y la integración de GitHub Actions con IAM.
+
+El estado remoto se almacena en un bucket S3 creado previamente, con versionado y locking mediante `use_lockfile = true`. El código Terraform y el archivo de bloqueo de providers se versionan en Git; el state, los planes y los archivos locales con valores sensibles no.
+
+El servicio ECS utiliza `ignore_changes = [task_definition]` para que Terraform no revierta las revisiones desplegadas por el pipeline. Los cambios de configuración de la task definition requieren coordinar un nuevo despliegue.
+
+### Seguridad
+
+- GitHub Actions se autentica mediante OIDC y asume un rol IAM con credenciales temporales, sin guardar Access Keys permanentes en GitHub.
+- La política de confianza del rol restringe el acceso al repositorio y a la rama autorizada.
+- El execution role de ECS permite descargar imágenes de ECR, publicar logs y recuperar los secretos necesarios.
+- MongoDB URI y Better Auth Secret se almacenan en Secrets Manager y se inyectan en el contenedor como variables de entorno.
+- TLS termina en el ALB mediante ACM; el ALB se comunica con el backend por HTTP dentro de la VPC.
+
+Para un entorno permanente, limitaría también la lista de acceso de MongoDB Atlas a los orígenes autorizados, incluyendo las IP de salida de los NAT Gateways.
+
+### Monitorización y alertas
+
+CloudWatch recibe los logs del backend mediante el driver `awslogs`, con retención de siete días. El dashboard centraliza métricas de ECS y del ALB:
+
+| Métrica | Qué permite observar |
+| --- | --- |
+| CPUUtilization | Utilización de CPU del servicio |
+| MemoryUtilization | Utilización de memoria RAM |
+| RequestCount | Tráfico HTTP |
+| HTTPCode_Target_5XX_Count | Errores 5XX del backend |
+| HTTPCode_ELB_5XX_Count | Errores 5XX del balanceador |
+| TargetResponseTime (p95) | Latencia de respuesta del target |
+| HealthyHostCount / UnHealthyHostCount | Salud de los targets |
+
+Se configuraron cuatro alarmas: CPU elevada, memoria elevada, targets no saludables y errores 5XX del backend. Las alarmas publican notificaciones en un topic SNS con suscripción por correo.
+
+Verifiqué el dashboard con métricas reales y la recepción de una alerta por correo mediante una transición de estado simulada en CloudWatch. La simulación valida el envío de notificaciones, no una saturación efectiva de CPU. No se implementó tracing distribuido.
+
+### Reproducir el entorno AWS
+
+Requisitos adicionales:
+
+- Terraform y AWS CLI configurados con acceso a una cuenta AWS.
+- Bucket S3 para el remote state, según `terraform/backend.tf`.
+- Secretos de MongoDB y Better Auth creados en Secrets Manager. Con las referencias ARN actuales, cada secreto debe contener su valor como texto plano, sin envoltorio JSON; Secrets Manager lo cifra en reposo.
+- Acceso al DNS del dominio para validar el certificado ACM.
+- Variables del entorno en un archivo local `terraform/dev.tfvars`, según `terraform/variables.tf`.
+
+Desde la raíz del repositorio:
+
+```bash
+cd terraform
+terraform init
+terraform fmt -recursive
+terraform validate
+terraform plan -var-file="dev.tfvars"
+terraform apply -var-file="dev.tfvars"
+```
+
+En una creación desde cero, validar el certificado mediante el registro CNAME de ACM antes de completar el despliegue del ALB. Si ECR todavía está vacío, crear inicialmente el servicio con `desired_count = 0`, publicar la imagen con el workflow de despliegue y luego cambiar el valor a 2 y aplicar de nuevo.
+
+Configurar la variable de repositorio `AWS_DEPLOY_ROLE_ARN` con el output `github_deploy_role_arn` de Terraform. Confirmar la suscripción SNS por correo y verificar las tareas, health checks y métricas. Si se prueba el dominio contra AWS, evitar cambiar el DNS de la demo pública sin planificar el cambio.
+
+Para eliminar el entorno experimental:
+
+```bash
+terraform destroy -var-file="dev.tfvars"
+terraform state list
+```
+
+Revisar el plan de destrucción antes de confirmarlo. Los recursos creados fuera de este state, como el bucket S3 y los secretos manuales, requieren una revisión separada. También se deben revisar los costos de AWS y evitar lanzar el workflow de despliegue cuando el entorno no existe.
 
 ## Requisitos previos
 
@@ -156,7 +255,7 @@ esto me permitió trabajar con contenedores, registros de imágenes, administrac
 1. Clonar o descargar el repositorio desde la URL de entrega y entrar en el directorio local:
 
 ```bash
-cd wortise-technical-challenge
+cd Article-management-platform
 ```
 
 2. Instalar las dependencias de todos los workspaces:
@@ -195,7 +294,7 @@ El cliente y el servidor leen el mismo archivo `.env` ubicado en la raíz.
 | `CLIENT_ORIGIN` | Origen exacto permitido por CORS y considerado confiable por Better Auth. | `http://localhost:5173` |
 | `VITE_API_URL` | URL base que utiliza el frontend para llamar a la API. | `http://localhost:3000` |
 
-El archivo `.env.example` contiene únicamente placeholders. El archivo `.env` está ignorado por Git.
+El archivo `.env.example` documenta las variables necesarias. El archivo `.env` no debe versionarse.
 
 ## Ejecución local
 
@@ -264,16 +363,23 @@ El backend incluye tests de integración para autenticación, autorización, val
 
 ## Integración continua y despliegue
 
-el workflow de GitHub Actions se ejecuta en cada `push` y `pull_request`. Instala las dependencias con `npm ci` y verifica:
+El workflow reutilizable `ci.yml` se ejecuta en pull requests y también es invocado por el workflow de despliegue AWS. Utiliza Node.js 26, instala dependencias con `npm ci` y verifica:
 
-- typecheck de `shared`;
-- typecheck de `server`;
+- typecheck de `shared` y `server`;
 - build y typecheck de `client`;
 - tests de integración del backend.
 
-La pipeline usa Node.js 26 y una instancia temporal de MongoDB. No necesita credenciales ni acceso a las bases de desarrollo o producción
+Las pruebas utilizan una instancia temporal de MongoDB, sin depender de la base de datos de producción.
 
-La integración continua está automatizada mediante GitHub Actions, mientras que el despliegue del backend en el VPS se administra manualmente con Docker. las verificaciones de código y las pruebas automatizadas se mantienen separadas del proceso de publicación de nuevas versiones
+El workflow `deploy-aws.yml` ejecuta el CI antes de publicar una imagen y desplegar el backend en AWS:
+
+1. Autenticación en AWS mediante OIDC y un rol IAM.
+2. Login en ECR, construcción de la imagen Docker y publicación con el SHA del commit y el tag `latest`.
+3. Actualización de la imagen en la task definition de ECS.
+4. Registro de una nueva revisión y actualización del servicio.
+5. Espera hasta que el servicio se estabilice.
+
+Se verificó una ejecución exitosa del pipeline con los nueve tests de integración aprobados y el despliegue del backend en ECS. El entorno AWS no está destinado a permanecer activo de forma continua; el despliegue solo debe ejecutarse cuando sus recursos existan. La demo en el VPS tiene un proceso de despliegue independiente.
 
 ## Uso de IA
 
@@ -281,9 +387,11 @@ Se utilizaron herramientas de IA como Claude y Codex como apoyo durante el desar
 
 ## Posibles mejoras
 
-Con más tiempo y crecimiento del proyecto, pensaria en :
+Con más tiempo y crecimiento del proyecto, consideraría:
 
 - Agregar un test E2E de navegador para el flujo principal
 - Centralizar el mapeo de errores HTTP mediante un error handler global de Hono si aumenta la cantidad de rutas
 - Agregar índices y una estrategia de búsqueda más escalable en MongoDB si aumenta significativamente el volumen de artículos
 - Extraer hooks/componentes reutilizables cuando la lógica de queries y formularios empiece a repetirse entre páginas
+- Incorporar una prueba HTTPS automatizada del entorno AWS y alertas de disponibilidad y latencia según el tráfico real
+- Evaluar tracing distribuido y una estrategia de costos

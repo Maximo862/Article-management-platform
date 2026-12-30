@@ -163,12 +163,12 @@ export async function searchPublicArticles(
   const searchPattern = new RegExp(escapedQuery, "i"); //lowercase - uppercase 
   const filter: Filter<ArticleDocument> = query
     ? {
-        $or: [
-          { title: searchPattern },
-          { content: searchPattern },
-          { authorName: searchPattern },
-        ],
-      }
+      $or: [
+        { title: searchPattern },
+        { content: searchPattern },
+        { authorName: searchPattern },
+      ],
+    }
     : {};
   const skip = (page - 1) * limit;
 
@@ -257,3 +257,4 @@ export async function deleteArticleByOwner(
 
   return result.deletedCount === 1;
 }
+
