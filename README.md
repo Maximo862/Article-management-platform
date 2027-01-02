@@ -149,7 +149,7 @@ Esto me permitió trabajar con contenedores, registros de imágenes, administrac
 
 ## Infraestructura AWS
 
-Implementé una alternativa de despliegue del backend en AWS (región `us-east-2`) con una arquitectura distribuida en dos Availability Zones. Este entorno es experimental y reproducible: no necesita mantenerse activo para que funcione la demo pública.
+Implementé una alternativa de despliegue del backend en AWS (región `us-east-2`) con una arquitectura distribuida en dos Availability Zones
 
 ### Diagrama de arquitectura
 
